@@ -16,3 +16,21 @@ const getStats = async (req: Request, res: Response) => {
     getStats,
     ingestStudents
   };
+
+  const queryStudents = async (req: Request, res: Response) => {
+    try{ 
+      const { query } = req.body;
+      // Perform the query logic here
+      if (!query) {
+        return res.status(400).json({ message: 'Query is required' });
+      } 
+      const result = await ragService.queryanswer(query);
+
+      sendResponse(res, 200, { message: 'Query executed successfully' });
+    }
+    catch (error) {
+      console.error("Error querying students:", error);
+    }
+  }
+
+  export default RagController;

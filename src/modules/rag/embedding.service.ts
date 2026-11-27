@@ -15,11 +15,6 @@ export class EmbeddingService {
             process.env.OPEN_ROUTER_EMBEDING_MODEL ||
             "nvidia/nemotron-3-embed-1b:free";
 
-        if (!this.apiKey) {
-            throw new Error(
-                "OPENROUTER_API_KEY is not defined in the environment variables."
-            );
-        }
         if (!this.embeddingModel) {
             throw new Error(
                 "OPEN_ROUTER_EMBEDING_MODEL is not defined in the environment variables."
@@ -28,6 +23,13 @@ export class EmbeddingService {
     }
 
     async generateEmbedding(text: string): Promise<number[]> {
+        this.apiKey = process.env.OPENROUTER_API_KEY || "";
+        if (!this.apiKey) {
+            throw new Error(
+                "OPENROUTER_API_KEY is required to generate embeddings. Set it in the backend environment."
+            );
+        }
+
         try {
             const response = await fetch(`${this.apiurl}/embeddings`, {
                 method: "POST",
