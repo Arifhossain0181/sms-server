@@ -22,6 +22,7 @@ const queryStudents = async (req: Request, res: Response) => {
     query?: unknown;
     type?: unknown;
     limit?: unknown;
+    asJson?: unknown;
   } | null;
 
   if (!body || typeof body.query !== "string" || !body.query.trim()) {
@@ -37,6 +38,10 @@ const queryStudents = async (req: Request, res: Response) => {
     return res
       .status(400)
       .json({ message: 'type must be "student", "teacher", or "all".' });
+  }
+
+  if (body.asJson !== undefined && typeof body.asJson !== "boolean") {
+    return res.status(400).json({ message: "asJson must be a boolean." });
   }
 
   const limit = body.limit ?? 10;
@@ -55,7 +60,8 @@ const queryStudents = async (req: Request, res: Response) => {
     const result = await ragService.queryanswer(
       body.query.trim(),
       body.type as "student" | "teacher" | "all" | undefined,
-      limit
+      limit,
+      body.asJson
     );
     return res.status(200).json({
       message: "Query completed successfully.",

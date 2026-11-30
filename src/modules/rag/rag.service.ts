@@ -7,6 +7,10 @@ import { LLmService } from "./llm.service";
 type DocumentType = "student" | "teacher" | "all";
 type DocumentSource = "Student Data" | "Teacher Data";
 
+interface JsonAnswer {
+  answer: string;
+}
+
 interface RagDocument {
   id: string;
   chunkKey: string;
@@ -87,8 +91,9 @@ export class RagService {
   async queryanswer(
     query: string,
     type?: DocumentType,
-    limit = 10
-  ): Promise<{ answer: string; sources: RagDocument[] }> {
+    limit = 10,
+    asJson = false
+  ): Promise<{ answer: string | JsonAnswer; sources: RagDocument[] }> {
     const teacherQuestion =
       /\b(teacher|teachers|staff|faculty|instructor)\b|শিক্ষক|শিক্ষিকা/iu.test(
         query
@@ -129,9 +134,31 @@ export class RagService {
             `[Record ${index + 1}; type: ${document.sourceType}; similarity: ${document.similarity.toFixed(3)}]\n${document.content}`
         )
         .join("\n\n");
-      const answer = await this.llmService.generateAnswer(query, context);
+      const answer = await this.llmService.generateAnswer(
+        query,
+        context,
+        asJson
+      );
+      let parsedAnswer: string | JsonAnswer = answer;
+      if (asJson) {
+        const jsonText = answer
+          .replace(/^```(?:json)?\s*/i, "")
+          .replace(/\s*```$/, "")
+          .trim();
+        const parsed: unknown = JSON.parse(jsonText);
+        if (
+          typeof parsed !== "object" ||
+          parsed === null ||
+          Array.isArray(parsed) ||
+          !("answer" in parsed) ||
+          typeof parsed.answer !== "string"
+        ) {
+          throw new Error("The generated JSON answer has an invalid shape.");
+        }
+        parsedAnswer = { answer: parsed.answer };
+      }
 
-      return { answer, sources };
+      return { answer: parsedAnswer, sources };
     } catch (error) {
       console.error("Error querying school data:", error);
       throw error;
