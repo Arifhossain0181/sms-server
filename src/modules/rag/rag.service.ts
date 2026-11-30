@@ -7,6 +7,14 @@ import { LLmService } from "./llm.service";
 type DocumentType = "student" | "teacher" | "all";
 type DocumentSource = "Student Data" | "Teacher Data";
 
+interface DocumentCountRow {
+  count: bigint;
+}
+
+interface SourceTypeCountRow extends DocumentCountRow {
+  sourceType: string;
+}
+
 interface JsonAnswer {
   answer: string;
 }
@@ -161,6 +169,31 @@ export class RagService {
       return { answer: parsedAnswer, sources };
     } catch (error) {
       console.error("Error querying school data:", error);
+      throw error;
+    }
+  }
+
+  async getStats() {
+    try {
+      const totalDocuments = await prisma.$queryRaw<DocumentCountRow[]>(Prisma.sql`
+      SElECT COUNT(*) as count FROM "document_embeddings" WHERE "isDeleted" = false;`);
+      const sourceTypeCounts = await prisma.$queryRaw<SourceTypeCountRow[]>(Prisma.sql`
+      SELECT "sourceType", COUNT(*) as count FROM "document_embeddings" WHERE "isDeleted" = false GROUP BY "sourceType";`);
+      const totalStudents = Number(
+        sourceTypeCounts.find((row) => row.sourceType === "Student Data")
+          ?.count ?? 0n
+      );
+      const totalTeachers = Number(
+        sourceTypeCounts.find((row) => row.sourceType === "Teacher Data")
+          ?.count ?? 0n
+      );
+      return {
+        totalActiveDocuments: Number(totalDocuments[0]?.count ?? 0n),
+        totalStudents,
+        totalTeachers,
+      };
+    } catch (error) {
+      console.error("Error retrieving RAG service stats:", error);
       throw error;
     }
   }
