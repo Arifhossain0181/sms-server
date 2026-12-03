@@ -1,20 +1,22 @@
 import { Request, Response } from "express";
 import { RagService } from "./rag.service";
-import { success } from "zod";
+import { sendSuccess } from "../../utils/response.util";
 
 const ragService = new RagService();
 
-const getStats = catchAsync (async (_req: Request, res: Response) => {
-
-   const result = ragService.getStats();
-
-
-
-    sendResponse(res, 200, 
-      
-      
-      { message: "RAG service is operational. retrieve metrics.successfully" });
-})
+const getStats = async (_req: Request, res: Response) => {
+  try {
+    const result = await ragService.getStats();
+    return sendSuccess(
+      res,
+      result,
+      "RAG service is operational. Retrieved metrics successfully."
+    );
+  } catch (error) {
+    console.error("Error retrieving RAG stats:", error);
+    return res.status(500).json({ message: "Failed to retrieve RAG stats." });
+  }
+};
 
 const ingestStudents = async (_req: Request, res: Response) => {
   try {

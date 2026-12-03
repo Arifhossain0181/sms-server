@@ -1,5 +1,3 @@
-import { response } from "express";
-
 interface ChatCompletionResponse {
   choices?: Array<{
     message?: {
@@ -97,8 +95,7 @@ export class LLmService {
       if (typeof answer !== "string" || !answer.trim()) {
         throw new Error("OpenRouter returned no answer content.");
       }
-     const data :any = await response.json();
-      return data.choices?.[0]?.message?.content || "";
+      return answer;
     } catch (error) {
       console.error("Error generating answer from OpenRouter:", error);
       throw error;
