@@ -26,6 +26,7 @@ import tcRoutes from '../modules/student/tc.route';
 import roleRoutes from '../modules/role/role.route';
 import reportRoutes from '../modules/report/reports.route';
 import publicRoutes from '../modules/public/public.route';
+import ragRoutes from '../modules/rag/rag.routes';
 import { schoolScope } from '../middleware/school.middleware';
 
 const router = express.Router();
@@ -65,6 +66,6 @@ router.use('/dashboard', dashboardSchoolRoutes);
 router.use('/tc', tcRoutes);
 router.use('/roles', roleRoutes);
 router.use('/reports', reportRoutes);
-router.use('/rag', require('../modules/rag/rag.routes').default);
+router.use('/rag', ragRoutes);
 
 export default router;

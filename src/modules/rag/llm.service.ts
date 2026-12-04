@@ -15,7 +15,10 @@ export class LLmService {
   private readonly model: string;
 
   constructor() {
-    this.apiKey = process.env.OPENROUTER_API_KEY || "";
+    this.apiKey =
+      process.env.OPENROUTER_API_KEY ||
+      process.env.OPEN_ROUTER_API_KEY ||
+      "";
     this.model =
       process.env.OPEN_ROUTER_LLM_MODEL ||
       "nvidia/nemotron-3-ultra-550b-a55b:free";

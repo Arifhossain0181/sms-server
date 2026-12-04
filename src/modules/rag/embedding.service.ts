@@ -11,10 +11,13 @@ export class EmbeddingService {
   private readonly embeddingModel: string;
 
   constructor() {
-    this.apiKey = process.env.OPENROUTER_API_KEY || "";
+    this.apiKey =
+      process.env.OPENROUTER_API_KEY ||
+      process.env.OPEN_ROUTER_API_KEY ||
+      "";
     this.embeddingModel =
       process.env.OPEN_ROUTER_EMBEDING_MODEL ||
-      "nvidia/nemotron-3-embed-1b:free";
+      "nvidia/nemotron-3.5-embed-1b:free";
 
   }
 
