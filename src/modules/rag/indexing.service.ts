@@ -64,49 +64,91 @@ export class IndexingService {
     success: boolean;
     studentsIndexed: number;
     teachersIndexed: number;
+    examsIndexed: number;
     message: string;
   }> {
     try {
       const students = await prisma.student.findMany({
         include: {
           user: { select: { email: true } },
-          parent: { select: { phone: true } },
+          parent: {
+            select: {
+              name: true,
+              phone: true,
+              relation: true,
+              occupation: true,
+              address: true,
+            },
+          },
           class: { select: { name: true } },
           section: { select: { name: true } },
           school: { select: { name: true } },
+          marks: {
+            include: {
+              exam: { select: { name: true } },
+              subject: { select: { name: true } },
+            },
+          },
+          attendances: { select: { status: true } },
         },
       });
 
       for (const student of students) {
         const phoneNumber = student.parent?.phone ?? null;
         const dateOfBirth = student.dob.toISOString().slice(0, 10);
+        const guardianSummary = student.parent
+          ? `${student.parent.name} (${student.parent.relation ?? "Guardian"}, Phone: ${student.parent.phone}${student.parent.occupation ? `, Occupation: ${student.parent.occupation}` : ""})`
+          : "Not provided";
+        const attendanceSummary = student.attendances.length
+          ? `${student.attendances.filter((a) => a.status === "PRESENT").length} present / ${student.attendances.length} total recorded days`
+          : "No attendance records";
+        const marksSummary = student.marks.length
+          ? student.marks
+              .map(
+                (m) =>
+                  `${m.exam.name} - ${m.subject.name}: ${m.marksObtained}${m.grade ? ` (${m.grade})` : ""}`
+              )
+              .join("; ")
+          : "No marks recorded";
+
         const content = [
           `Student Name: ${student.name}`,
           `Student ID: ${student.studentId}`,
           `Email: ${student.user.email}`,
           `Phone Number: ${phoneNumber ?? "Not provided"}`,
-          `Address: ${student.address ?? "Not provided"}`,
+          `Parent/Guardian: ${guardianSummary}`,
+          `Address: ${student.address ?? student.parent?.address ?? "Not provided"}`,
           `Date of Birth: ${dateOfBirth}`,
           `Gender: ${student.gender}`,
+          `Blood Group: ${student.bloodGroup ?? "Not provided"}`,
+          `Religion: ${student.religion ?? "Not provided"}`,
           `Class: ${student.class.name}`,
           `Section: ${student.section.name}`,
           `Roll Number: ${student.rollNumber}`,
           `School: ${student.school?.name ?? "Not provided"}`,
           `Active: ${student.isActive}`,
+          `Attendance: ${attendanceSummary}`,
+          `Exam Marks: ${marksSummary}`,
         ].join("\n");
         const metadata = {
           studentId: student.studentId,
           name: student.name,
           email: student.user.email,
           phoneNumber,
-          address: student.address,
+          parentName: student.parent?.name ?? null,
+          parentRelation: student.parent?.relation ?? null,
+          address: student.address ?? student.parent?.address ?? null,
           dateOfBirth,
           gender: student.gender,
+          bloodGroup: student.bloodGroup,
+          religion: student.religion,
           class: student.class.name,
           section: student.section.name,
           rollNumber: student.rollNumber,
           school: student.school?.name ?? null,
           isActive: student.isActive,
+          attendanceCount: student.attendances.length,
+          marksCount: student.marks.length,
         };
 
         await this.indexStudentDataDocument(
@@ -180,11 +222,64 @@ export class IndexingService {
         );
       }
 
+      const exams = await prisma.exam.findMany({
+        include: {
+          schedules: {
+            include: {
+              class: { select: { name: true } },
+              subject: { select: { name: true } },
+            },
+            orderBy: { examDate: "asc" },
+          },
+          _count: {
+            select: { marks: true },
+          },
+        },
+      });
+
+      for (const exam of exams) {
+        const scheduleLines = exam.schedules.map((schedule) => {
+          const date = schedule.examDate.toISOString().slice(0, 10);
+          return `${schedule.class.name} - ${schedule.subject.name} on ${date} (${schedule.startTime} to ${schedule.endTime})`;
+        });
+        const content = [
+          `Exam Name: ${exam.name}`,
+          `Exam Type: ${exam.type}`,
+          `Total Marks: ${exam.totalMarks ?? "Not specified"}`,
+          `Recorded Marks Entries: ${exam._count.marks}`,
+          `Exam Schedules: ${scheduleLines.length ? scheduleLines.join("; ") : "No schedules published yet"}`,
+        ].join("\n");
+        const metadata = {
+          examId: exam.id,
+          name: exam.name,
+          type: exam.type,
+          totalMarks: exam.totalMarks,
+          marksCount: exam._count.marks,
+          schedules: exam.schedules.map((s) => ({
+            class: s.class.name,
+            subject: s.subject.name,
+            examDate: s.examDate.toISOString().slice(0, 10),
+            startTime: s.startTime,
+            endTime: s.endTime,
+          })),
+        };
+
+        await this.indexStudentDataDocument(
+          `exam-${exam.id}`,
+          "Exam Data",
+          exam.id,
+          "exam",
+          content,
+          metadata
+        );
+      }
+
       return {
         success: true,
         studentsIndexed: students.length,
         teachersIndexed: teachers.length,
-        message: `Indexed ${students.length} students and ${teachers.length} teachers successfully.`,
+        examsIndexed: exams.length,
+        message: `Indexed ${students.length} students, ${teachers.length} teachers, and ${exams.length} exams successfully.`,
       };
     } catch (error) {
       console.error("Error indexing school data:", error);
@@ -196,6 +291,7 @@ export class IndexingService {
     success: boolean;
     studentsIndexed: number;
     teachersIndexed: number;
+    examsIndexed: number;
     message: string;
   }> {
     return this.indexSchoolData();

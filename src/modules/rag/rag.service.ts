@@ -4,8 +4,8 @@ import { EmbeddingService } from "./embedding.service";
 import { IndexingService } from "./indexing.service";
 import { LLmService } from "./llm.service";
 
-type DocumentType = "student" | "teacher" | "all";
-type DocumentSource = "Student Data" | "Teacher Data";
+type DocumentType = "student" | "teacher" | "exam" | "all";
+type DocumentSource = "Student Data" | "Teacher Data" | "Exam Data";
 
 interface DocumentCountRow {
   count: bigint;
@@ -28,7 +28,98 @@ interface RagDocument {
   content: string;
   metadata: unknown;
   similarity: number;
+  keywordScore?: number;
 }
+
+const STOP_WORDS = new Set([
+  "a",
+  "about",
+  "all",
+  "an",
+  "and",
+  "any",
+  "are",
+  "by",
+  "class",
+  "count",
+  "data",
+  "detail",
+  "details",
+  "do",
+  "does",
+  "enrolled",
+  "exam",
+  "exams",
+  "find",
+  "for",
+  "from",
+  "give",
+  "how",
+  "id",
+  "in",
+  "info",
+  "information",
+  "is",
+  "list",
+  "many",
+  "me",
+  "name",
+  "number",
+  "of",
+  "on",
+  "please",
+  "record",
+  "records",
+  "roll",
+  "schedule",
+  "schedules",
+  "school",
+  "show",
+  "student",
+  "students",
+  "teacher",
+  "teachers",
+  "tell",
+  "the",
+  "their",
+  "to",
+  "total",
+  "what",
+  "where",
+  "which",
+  "who",
+  "with",
+  "আছে",
+  "কত",
+  "কতজন",
+  "কি",
+  "কী",
+  "কে",
+  "ছাত্র",
+  "ছাত্রী",
+  "তথ্য",
+  "দাও",
+  "দেখাও",
+  "নাম",
+  "পরীক্ষা",
+  "বলো",
+  "মোট",
+  "শিক্ষক",
+  "শিক্ষার্থী",
+  "সংখ্যা",
+  "সম্পর্কে",
+  "সব",
+]);
+
+const extractSearchTerms = (query: string): string[] => {
+  const tokens = query
+    .replace(/[^\p{L}\p{N}\s@._-]/gu, " ")
+    .split(/\s+/)
+    .map((token) => token.trim())
+    .filter((token) => token.length >= 2 && !STOP_WORDS.has(token.toLowerCase()));
+
+  return Array.from(new Set(tokens)).slice(0, 6);
+};
 
 export class RagService {
   private readonly embeddingService = new EmbeddingService();
@@ -50,9 +141,44 @@ export class RagService {
     }
 
     try {
-      const queryEmbedding = await this.embeddingService.generateEmbedding(query);
-      const vectorLiteral = `[${queryEmbedding.join(",")}]`;
-      return await prisma.$queryRaw<RagDocument[]>(Prisma.sql`
+      let queryEmbedding: number[] | null = null;
+      try {
+        queryEmbedding = await this.embeddingService.generateEmbedding(query);
+      } catch (embeddingError) {
+        console.warn(
+          "Embedding generation unavailable, falling back to keyword search:",
+          embeddingError instanceof Error
+            ? embeddingError.message
+            : embeddingError
+        );
+      }
+
+      const vectorLiteral = queryEmbedding
+        ? `[${queryEmbedding.join(",")}]`
+        : null;
+      const searchTerms = extractSearchTerms(query);
+      const isListOrClassQuery =
+        /\b(class|section|all|list|students|teachers|exams)\b|শ্রেণি|সব/iu.test(
+          query
+        );
+
+      const keywordScoreSql = searchTerms.length
+        ? Prisma.join(
+            searchTerms.map((term) => {
+              const likePattern = `%${term}%`;
+              return Prisma.sql`(
+                CASE WHEN LOWER(COALESCE("metadata"->>'studentId', '')) = LOWER(${term}) THEN 15 ELSE 0 END +
+                CASE WHEN LOWER(COALESCE("metadata"->>'employeeId', '')) = LOWER(${term}) THEN 15 ELSE 0 END +
+                CASE WHEN LOWER(COALESCE("metadata"->>'name', '')) = LOWER(${term}) THEN 10 ELSE 0 END +
+                CASE WHEN COALESCE("metadata"->>'name', '') ILIKE ${likePattern} THEN 6 ELSE 0 END +
+                CASE WHEN "content" ILIKE ${likePattern} THEN 2 ELSE 0 END
+              )`;
+            }),
+            " + "
+          )
+        : Prisma.sql`0`;
+
+      const rows = await prisma.$queryRaw<RagDocument[]>(Prisma.sql`
         SELECT
           "id",
           "chunkKey",
@@ -61,7 +187,12 @@ export class RagService {
           "sourceLevel",
           "content",
           "metadata",
-          1 - ("embedding" <=> CAST(${vectorLiteral} AS vector)) AS "similarity"
+          ${
+            vectorLiteral
+              ? Prisma.sql`1 - ("embedding" <=> CAST(${vectorLiteral} AS vector))`
+              : Prisma.sql`0::double precision`
+          } AS "similarity",
+          (${keywordScoreSql})::integer AS "keywordScore"
         FROM "document_embeddings"
         WHERE "isDeleted" = false
           ${
@@ -79,9 +210,39 @@ export class RagService {
                 END DESC,`
               : Prisma.empty
           }
-          "embedding" <=> CAST(${vectorLiteral} AS vector)
+          "keywordScore" DESC
+          ${
+            vectorLiteral
+              ? Prisma.sql`, "embedding" <=> CAST(${vectorLiteral} AS vector)`
+              : Prisma.empty
+          }
         LIMIT ${limit}
       `);
+
+      const stripScore = (items: RagDocument[]): RagDocument[] =>
+        items.map((item) => {
+          const { keywordScore, ...rest } = item;
+          void keywordScore;
+          return rest;
+        });
+
+      if (!isListOrClassQuery) {
+        const exactEntityMatches = rows.filter(
+          (row) => Number(row.keywordScore ?? 0) >= 8
+        );
+        if (exactEntityMatches.length > 0) {
+          return stripScore(exactEntityMatches);
+        }
+      }
+
+      const keywordMatches = rows.filter(
+        (row) => Number(row.keywordScore ?? 0) > 0
+      );
+      if (keywordMatches.length > 0) {
+        return stripScore(keywordMatches);
+      }
+
+      return stripScore(rows);
     } catch (error) {
       console.error("Error retrieving relevant school data:", error);
       throw error;
@@ -103,11 +264,15 @@ export class RagService {
     asJson = false
   ): Promise<{ answer: string | JsonAnswer; sources: RagDocument[] }> {
     const teacherQuestion =
-      /\b(teacher|teachers|staff|faculty|instructor)\b|শিক্ষক|শিক্ষিকা/iu.test(
+      /\b(teacher|teachers|staff|faculty|instructor|tch-[a-z0-9]+)\b|শিক্ষক|শিক্ষিকা/iu.test(
         query
       );
     const studentQuestion =
-      /\b(student|students|pupil|learners?)\b|শিক্ষার্থী|ছাত্র|ছাত্রী/iu.test(
+      /\b(student|students|pupil|learners?|admission|enrolled|roll|std-[a-z0-9]+)\b|শিক্ষার্থী|ছাত্র|ছাত্রী|ভর্তি|রোল/iu.test(
+        query
+      );
+    const examQuestion =
+      /\b(exam|exams|test|midterm|mid|final|schedule|routine|marks?|result|grade)\b|পরীক্ষা|রুটিন|রেজাল্ট|নম্বর/iu.test(
         query
       );
     const asksForBestTeachers =
@@ -115,33 +280,53 @@ export class RagService {
         query
       ) && teacherQuestion;
 
+    const detectedCategoryCount =
+      Number(teacherQuestion) + Number(studentQuestion) + Number(examQuestion);
+    const detectedType: DocumentType =
+      detectedCategoryCount !== 1
+        ? "all"
+        : teacherQuestion
+          ? "teacher"
+          : studentQuestion
+            ? "student"
+            : "exam";
+
     const resolvedType =
-      type ??
-      (teacherQuestion && !studentQuestion
-        ? "teacher"
-        : studentQuestion && !teacherQuestion
-          ? "student"
-          : "all");
+      type && type !== "all" ? type : detectedType;
     const sourceType: DocumentSource | undefined =
       resolvedType === "teacher"
         ? "Teacher Data"
         : resolvedType === "student"
           ? "Student Data"
-          : undefined;
+          : resolvedType === "exam"
+            ? "Exam Data"
+            : undefined;
 
     try {
-      const sources = await this.retrieveRelevantData(
-        query,
-        sourceType,
-        limit,
-        resolvedType === "teacher" && asksForBestTeachers
-      );
-      const context = sources
+      const [sources, studentCount, activeStudentCount, teacherCount, examCount] =
+        await Promise.all([
+          this.retrieveRelevantData(
+            query,
+            sourceType,
+            limit,
+            resolvedType === "teacher" && asksForBestTeachers
+          ),
+          prisma.student.count(),
+          prisma.student.count({ where: { isActive: true } }),
+          prisma.teacher.count(),
+          prisma.exam.count(),
+        ]);
+
+      const summaryHeader = `[School Totals Summary]\nTotal Students: ${studentCount} (Active: ${activeStudentCount})\nTotal Teachers: ${teacherCount}\nTotal Exams: ${examCount}`;
+      const recordContext = sources
         .map(
           (document, index) =>
             `[Record ${index + 1}; type: ${document.sourceType}; similarity: ${document.similarity.toFixed(3)}]\n${document.content}`
         )
         .join("\n\n");
+      const context = recordContext
+        ? `${summaryHeader}\n\n${recordContext}`
+        : summaryHeader;
       const answer = await this.llmService.generateAnswer(
         query,
         context,
@@ -187,10 +372,15 @@ export class RagService {
         sourceTypeCounts.find((row) => row.sourceType === "Teacher Data")
           ?.count ?? 0n
       );
+      const totalExams = Number(
+        sourceTypeCounts.find((row) => row.sourceType === "Exam Data")
+          ?.count ?? 0n
+      );
       return {
         totalActiveDocuments: Number(totalDocuments[0]?.count ?? 0n),
         totalStudents,
         totalTeachers,
+        totalExams,
       };
     } catch (error) {
       console.error("Error retrieving RAG service stats:", error);
